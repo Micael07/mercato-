@@ -1,8 +1,11 @@
 import { NextResponse } from "next/server";
-import { and, asc, eq, ilike, or } from "drizzle-orm";
+import { and, asc, eq, ilike, or, sql } from "drizzle-orm";
 import { db, suppliers } from "@/db";
 import { requireApiAuth } from "@/lib/auth";
 import { recordAudit } from "@/lib/audit";
+import { normalizeCategories } from "@/lib/supplier-categories";
+
+const cnaeDigits = (v: unknown) => String(v ?? "").replace(/\D/g, "").slice(0, 7);
 
 export async function GET(req: Request) {
   const auth = await requireApiAuth(req, "purchases.read");
@@ -18,7 +21,9 @@ export async function GET(req: Request) {
         ilike(suppliers.legalName, `%${q}%`),
         ilike(suppliers.tradeName, `%${q}%`),
         ilike(suppliers.document, `%${q}%`),
-        ilike(suppliers.email, `%${q}%`)
+        ilike(suppliers.email, `%${q}%`),
+        ilike(suppliers.cnaeDescription, `%${q}%`),
+        sql`array_to_string(${suppliers.categories}, ' ') ilike ${`%${q}%`}`
       )!
     );
   }
@@ -81,6 +86,9 @@ export async function POST(req: Request) {
       state: body?.state ? String(body.state).trim().slice(0, 2).toUpperCase() : null,
       zipCode: body?.zipCode ? String(body.zipCode).trim() : null,
       paymentTerms: body?.paymentTerms ? String(body.paymentTerms).trim() : null,
+      cnaeCode: cnaeDigits(body?.cnaeCode) || null,
+      cnaeDescription: body?.cnaeDescription ? String(body.cnaeDescription).trim().slice(0, 250) : null,
+      categories: normalizeCategories(body?.categories),
       notes: body?.notes ? String(body.notes) : null,
     })
     .returning();
@@ -125,6 +133,9 @@ export async function PATCH(req: Request) {
       notes: body?.notes !== undefined ? body.notes : undefined,
       paymentTerms: body?.paymentTerms !== undefined ? body.paymentTerms : undefined,
       status: body?.status !== undefined ? body.status : undefined,
+      cnaeCode: body?.cnaeCode !== undefined ? cnaeDigits(body.cnaeCode) || null : undefined,
+      cnaeDescription: body?.cnaeDescription !== undefined ? (body.cnaeDescription ? String(body.cnaeDescription).trim().slice(0, 250) : null) : undefined,
+      categories: body?.categories !== undefined ? normalizeCategories(body.categories) : undefined,
       updatedAt: new Date(),
     })
     .where(and(eq(suppliers.id, id), eq(suppliers.companyId, ctx.company.id)))

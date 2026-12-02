@@ -11,6 +11,8 @@ export interface CnpjLookup {
   zipCode: string;
   city: string;
   state: string;
+  cnaeCode: string;
+  cnaeDescription: string;
   situation: string;
   active: boolean;
   source: "brasilapi" | "cnpjws";
@@ -69,6 +71,8 @@ export function normalizeBrasilApi(cnpj: string, d: Record<string, unknown>): Cn
     zipCode: onlyDigits(d.cep),
     city: titleCase(clean(d.municipio)),
     state: clean(d.uf).toUpperCase().slice(0, 2),
+    cnaeCode: onlyDigits(d.cnae_fiscal).padStart(onlyDigits(d.cnae_fiscal) ? 7 : 0, "0"),
+    cnaeDescription: clean(d.cnae_fiscal_descricao),
     situation,
     active: situation === "" ? true : situation.toUpperCase() === "ATIVA",
     source: "brasilapi",
@@ -82,6 +86,7 @@ export function normalizeCnpjWs(cnpj: string, d: Record<string, unknown>): CnpjL
   const situation = clean(est.situacao_cadastral);
   const phone = est.ddd1 || est.telefone1 ? `${clean(est.ddd1)}${clean(est.telefone1)}` : "";
   const street = [clean(est.tipo_logradouro), clean(est.logradouro)].filter(Boolean).join(" ");
+  const main = (est.atividade_principal ?? {}) as Record<string, unknown>;
   return {
     document: cnpj,
     legalName: clean(d.razao_social),
@@ -92,6 +97,8 @@ export function normalizeCnpjWs(cnpj: string, d: Record<string, unknown>): CnpjL
     zipCode: onlyDigits(est.cep),
     city: clean(cidade.nome),
     state: clean(estado.sigla).toUpperCase().slice(0, 2),
+    cnaeCode: onlyDigits(main.subclasse ?? main.id),
+    cnaeDescription: clean(main.descricao),
     situation,
     active: situation === "" ? true : situation.toUpperCase() === "ATIVA",
     source: "cnpjws",
