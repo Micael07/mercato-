@@ -236,8 +236,8 @@ export default function FornecedoresPage() {
       const status = (r: ReportRow) => (r.status === "active" ? "Ativo" : "Inativo");
       if (kind === "xls") {
         downloadExcelXml(`fornecedores-${stamp}`, "Fornecedores",
-          ["Código", "Tipo", "CPF/CNPJ", "Razão social / Nome", "Nome fantasia", "Contato", "Telefone", "WhatsApp", "E-mail", "Endereço", "CEP", "Cidade", "UF", "CNAE principal", "Categorias secundárias", "Cond. pagamento", "Situação", "Cadastrado em", "Pedidos", "Total comprado (R$)", "Última compra", "A pagar em aberto (R$)", "Vencido (R$)", "Observações"],
-          rows.map((r) => [r.code, r.personType, formatCnpjCpf(r.document), r.legalName, r.tradeName, r.contactName, r.phone, r.whatsapp, r.email, r.address, r.zipCode, r.city, r.state, cnaeLabel(r.cnaeCode, r.cnaeDescription), (r.categories ?? []).join("; "), r.paymentTerms, status(r), fmtDate(r.createdAt), r.ordersCount, r.purchasedTotal, fmtDate(r.lastPurchaseAt), r.payableOpen, r.payableOverdue, r.notes]));
+          ["Código", "Tipo", "CPF/CNPJ", "Razão social / Nome", "Nome fantasia", "Contato", "Telefone", "WhatsApp", "E-mail", "Endereço", "CEP", "Cidade", "UF", "Categorias secundárias", "Cond. pagamento", "Situação", "Cadastrado em", "Pedidos", "Total comprado (R$)", "Última compra", "A pagar em aberto (R$)", "Vencido (R$)", "Observações"],
+          rows.map((r) => [r.code, r.personType, formatCnpjCpf(r.document), r.legalName, r.tradeName, r.contactName, r.phone, r.whatsapp, r.email, r.address, r.zipCode, r.city, r.state, (r.categories ?? []).join("; "), r.paymentTerms, status(r), fmtDate(r.createdAt), r.ordersCount, r.purchasedTotal, fmtDate(r.lastPurchaseAt), r.payableOpen, r.payableOverdue, r.notes]));
       } else {
         const sum = (pick: (r: ReportRow) => number) => rows.reduce((a, r) => a + pick(r), 0);
         await downloadReportPdf(`fornecedores-${stamp}`, {
@@ -249,7 +249,7 @@ export default function FornecedoresPage() {
           emittedAt: new Date().toLocaleString("pt-BR"),
           emittedBy: session?.user.name ?? "",
           header: ["Código", "Fornecedor", "CPF/CNPJ", "Contato", "Telefone", "E-mail", "Cidade/UF", "Categorias", "Situação", "Pedidos", "Total comprado", "A pagar"],
-          rows: rows.map((r) => [r.code, r.tradeName && r.tradeName !== r.legalName ? `${r.tradeName} (${r.legalName})` : r.legalName, formatCnpjCpf(r.document), r.contactName ?? "", r.phone ?? "", r.email ?? "", [r.city, r.state].filter(Boolean).join("/"), [r.cnaeDescription, ...(r.categories ?? [])].filter(Boolean).join(" · "), status(r), String(r.ordersCount), formatCurrency(r.purchasedTotal), formatCurrency(r.payableOpen)]),
+          rows: rows.map((r) => [r.code, r.tradeName && r.tradeName !== r.legalName ? `${r.tradeName} (${r.legalName})` : r.legalName, formatCnpjCpf(r.document), r.contactName ?? "", r.phone ?? "", r.email ?? "", [r.city, r.state].filter(Boolean).join("/"), (r.categories ?? []).join(", "), status(r), String(r.ordersCount), formatCurrency(r.purchasedTotal), formatCurrency(r.payableOpen)]),
           totalRow: ["Total", "", "", "", "", "", "", "", "", String(sum((r) => r.ordersCount)), formatCurrency(sum((r) => r.purchasedTotal)), formatCurrency(sum((r) => r.payableOpen))],
           rightAligned: [false, false, false, false, false, false, false, false, false, true, true, true],
         });
@@ -337,14 +337,26 @@ export default function FornecedoresPage() {
         ),
     },
     {
+      key: "cnae",
+      header: "CNAE principal",
+      render: (r) =>
+        r.cnaeDescription ? (
+          <p className="max-w-[240px] text-[11px] leading-snug text-slate-600" title={cnaeLabel(r.cnaeCode, r.cnaeDescription)}>
+            <span className="font-mono text-[10px] text-slate-400">{formatCnae(r.cnaeCode)}</span> {r.cnaeDescription}
+          </p>
+        ) : (
+          <span className="text-[11px] text-slate-400">Não informado</span>
+        ),
+    },
+    {
       key: "categories",
-      header: "Categorias",
-      render: (r) => (
-        <div className="max-w-[260px] space-y-1">
-          {r.cnaeDescription ? <p className="text-[11px] leading-snug text-slate-600" title={cnaeLabel(r.cnaeCode, r.cnaeDescription)}><span className="font-mono text-[10px] text-slate-400">{formatCnae(r.cnaeCode)}</span> {r.cnaeDescription}</p> : <p className="text-[11px] text-slate-400">CNAE não informado</p>}
-          {(r.categories ?? []).length > 0 && <div className="flex flex-wrap gap-1">{r.categories.map((c) => <span key={c} className="rounded-full bg-sky-50 px-2 py-0.5 text-[10px] text-sky-800">{c}</span>)}</div>}
-        </div>
-      ),
+      header: "Categorias secundárias",
+      render: (r) =>
+        (r.categories ?? []).length > 0 ? (
+          <div className="flex max-w-[240px] flex-wrap gap-1">{r.categories.map((c) => <span key={c} className="rounded-full bg-sky-50 px-2 py-0.5 text-[10px] text-sky-800">{c}</span>)}</div>
+        ) : (
+          <span className="text-[11px] text-slate-400">—</span>
+        ),
     },
     {
       key: "paymentTerms",
