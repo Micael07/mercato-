@@ -17,7 +17,8 @@ export async function GET(req: Request) {
       or(
         ilike(suppliers.legalName, `%${q}%`),
         ilike(suppliers.tradeName, `%${q}%`),
-        ilike(suppliers.document, `%${q}%`)
+        ilike(suppliers.document, `%${q}%`),
+        ilike(suppliers.email, `%${q}%`)
       )!
     );
   }

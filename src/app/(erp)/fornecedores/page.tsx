@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Edit3, Loader2, Plus, Search, TriangleAlert } from "lucide-react";
+import { CheckCircle2, Edit3, FileSpreadsheet, FileText, Loader2, Plus, Search, TriangleAlert } from "lucide-react";
 import { useSession } from "@/components/session-provider";
 import { useToast } from "@/components/ui/toast";
-import { formatCnpjCpf } from "@/lib/format";
+import { downloadExcelXml, formatCnpjCpf, formatCurrency } from "@/lib/format";
+import { downloadReportPdf } from "@/lib/report-pdf";
 import {
   Badge,
   Button,
@@ -32,8 +33,19 @@ interface SupplierRow {
   city: string | null;
   state: string | null;
   paymentTerms: string | null;
+  notes: string | null;
   status: string;
 }
+
+interface ReportRow {
+  code: string; personType: string; document: string | null; legalName: string; tradeName: string | null;
+  contactName: string | null; phone: string | null; whatsapp: string | null; email: string | null;
+  address: string | null; zipCode: string | null; city: string | null; state: string | null;
+  paymentTerms: string | null; notes: string | null; status: string; createdAt: string;
+  ordersCount: number; purchasedTotal: number; lastPurchaseAt: string | null; payableOpen: number; payableOverdue: number;
+}
+
+const fmtDate = (value: string | null) => (value ? new Date(value).toLocaleDateString("pt-BR") : "");
 
 const EMPTY_FORM = {
   id: "",
@@ -67,6 +79,7 @@ export default function FornecedoresPage() {
     state: "idle" | "loading" | "ok" | "warn" | "error";
     message: string;
   }>({ state: "idle", message: "" });
+  const [exporting, setExporting] = useState<"xls" | "pdf" | null>(null);
   const lastLookup = React.useRef("");
 
   const maskDocument = (value: string) => {
@@ -157,6 +170,42 @@ export default function FornecedoresPage() {
     return () => clearTimeout(t);
   }, [load, session?.company.id]);
 
+  const exportReport = async (kind: "xls" | "pdf") => {
+    setExporting(kind);
+    try {
+      const res = await fetch("/api/suppliers/report", { cache: "no-store" });
+      if (!res.ok) throw new Error();
+      const rows = ((await res.json()).items ?? []) as ReportRow[];
+      if (!rows.length) { toast({ type: "error", title: "Nenhum fornecedor cadastrado para exportar." }); return; }
+      const stamp = new Date().toISOString().slice(0, 10);
+      const status = (r: ReportRow) => (r.status === "active" ? "Ativo" : "Inativo");
+      if (kind === "xls") {
+        downloadExcelXml(`fornecedores-${stamp}`, "Fornecedores",
+          ["Código", "Tipo", "CPF/CNPJ", "Razão social / Nome", "Nome fantasia", "Contato", "Telefone", "WhatsApp", "E-mail", "Endereço", "CEP", "Cidade", "UF", "Cond. pagamento", "Situação", "Cadastrado em", "Pedidos", "Total comprado (R$)", "Última compra", "A pagar em aberto (R$)", "Vencido (R$)", "Observações"],
+          rows.map((r) => [r.code, r.personType, formatCnpjCpf(r.document), r.legalName, r.tradeName, r.contactName, r.phone, r.whatsapp, r.email, r.address, r.zipCode, r.city, r.state, r.paymentTerms, status(r), fmtDate(r.createdAt), r.ordersCount, r.purchasedTotal, fmtDate(r.lastPurchaseAt), r.payableOpen, r.payableOverdue, r.notes]));
+      } else {
+        const sum = (pick: (r: ReportRow) => number) => rows.reduce((a, r) => a + pick(r), 0);
+        await downloadReportPdf(`fornecedores-${stamp}`, {
+          company: session?.company.tradeName ?? "",
+          cnpj: formatCnpjCpf(session?.company.cnpj),
+          establishment: session?.establishment.name ?? "",
+          title: "Relatório de fornecedores",
+          periodText: `${rows.length} fornecedor(es) cadastrado(s) · ${rows.filter((r) => r.status === "active").length} ativo(s)`,
+          emittedAt: new Date().toLocaleString("pt-BR"),
+          emittedBy: session?.user.name ?? "",
+          header: ["Código", "Fornecedor", "CPF/CNPJ", "Contato", "Telefone", "E-mail", "Cidade/UF", "Cond. pgto.", "Situação", "Pedidos", "Total comprado", "A pagar"],
+          rows: rows.map((r) => [r.code, r.tradeName && r.tradeName !== r.legalName ? `${r.tradeName} (${r.legalName})` : r.legalName, formatCnpjCpf(r.document), r.contactName ?? "", r.phone ?? "", r.email ?? "", [r.city, r.state].filter(Boolean).join("/"), r.paymentTerms ?? "", status(r), String(r.ordersCount), formatCurrency(r.purchasedTotal), formatCurrency(r.payableOpen)]),
+          totalRow: ["Total", "", "", "", "", "", "", "", "", String(sum((r) => r.ordersCount)), formatCurrency(sum((r) => r.purchasedTotal)), formatCurrency(sum((r) => r.payableOpen))],
+          rightAligned: [false, false, false, false, false, false, false, false, false, true, true, true],
+        });
+      }
+    } catch {
+      toast({ type: "error", title: "Não foi possível gerar o relatório. Tente novamente." });
+    } finally {
+      setExporting(null);
+    }
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
@@ -216,9 +265,21 @@ export default function FornecedoresPage() {
       render: (r) => (
         <div className="text-[11px]">
           <p>{r.contactName || "—"}</p>
-          <p className="text-slate-500">{r.phone || r.email || ""}</p>
+          <p className="text-slate-500">{r.phone || r.whatsapp || ""}</p>
         </div>
       ),
+    },
+    {
+      key: "email",
+      header: "E-mail",
+      sortable: true,
+      sortValue: (r) => r.email || "",
+      render: (r) =>
+        r.email ? (
+          <a href={`mailto:${r.email}`} className="text-[12px] text-sky-700 hover:underline" onClick={(e) => e.stopPropagation()}>{r.email}</a>
+        ) : (
+          <span className="text-slate-400">—</span>
+        ),
     },
     {
       key: "paymentTerms",
@@ -260,7 +321,7 @@ export default function FornecedoresPage() {
                 city: r.city ?? "",
                 state: r.state ?? "",
                 paymentTerms: r.paymentTerms ?? "",
-                notes: "",
+                notes: r.notes ?? "",
               });
             }}
           >
@@ -279,14 +340,22 @@ export default function FornecedoresPage() {
             Cadastro de distribuidores, fabricantes e condições comerciais
           </p>
         </div>
-        {hasPermission("purchases.manage") && (
-          <Button
-            onClick={() => openDrawer(EMPTY_FORM)}
-          >
-            <Plus className="h-4 w-4" />
-            Novo Fornecedor
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" loading={exporting === "xls"} disabled={exporting !== null} onClick={() => void exportReport("xls")}>
+            <FileSpreadsheet className="h-3.5 w-3.5" />
+            Relatório Excel
           </Button>
-        )}
+          <Button variant="outline" size="sm" loading={exporting === "pdf"} disabled={exporting !== null} onClick={() => void exportReport("pdf")}>
+            <FileText className="h-3.5 w-3.5" />
+            Relatório PDF
+          </Button>
+          {hasPermission("purchases.manage") && (
+            <Button onClick={() => openDrawer(EMPTY_FORM)}>
+              <Plus className="h-4 w-4" />
+              Novo Fornecedor
+            </Button>
+          )}
+        </div>
       </div>
 
       <DataTable
@@ -300,7 +369,7 @@ export default function FornecedoresPage() {
             <Input
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Buscar razão social, fantasia ou CNPJ..."
+              placeholder="Buscar razão social, fantasia, CNPJ ou e-mail..."
               className="h-8 w-72 pl-8 text-xs"
             />
           </div>
