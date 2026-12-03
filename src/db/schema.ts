@@ -11,6 +11,7 @@ import {
   date,
   index,
   uniqueIndex,
+  customType,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
@@ -376,6 +377,21 @@ export const customers = pgTable(
   ]
 );
 
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => "bytea" });
+
+export const productImages = pgTable("product_images", {
+  productId: uuid("product_id")
+    .primaryKey()
+    .references(() => products.id, { onDelete: "cascade" }),
+  companyId: uuid("company_id")
+    .notNull()
+    .references(() => companies.id, { onDelete: "cascade" }),
+  mimeType: varchar("mime_type", { length: 40 }).notNull(),
+  data: bytea("data").notNull(),
+  sizeBytes: integer("size_bytes").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
 export const products = pgTable(
   "products",
   {
@@ -405,6 +421,7 @@ export const products = pgTable(
       onDelete: "set null",
     }),
     imageUrl: text("image_url"),
+    imageUpdatedAt: timestamp("image_updated_at", { withTimezone: true }),
     allowFractional: boolean("allow_fractional").notNull().default(false),
     // Validade mais próxima do estoque (controle simples, sem lote por lote)
     expiryDate: date("expiry_date"),

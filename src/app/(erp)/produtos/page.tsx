@@ -11,6 +11,9 @@ import {
   Power,
   History,
   FolderPlus,
+  Camera,
+  Trash2,
+  ImageIcon,
 } from "lucide-react";
 import { useSession } from "@/components/session-provider";
 import { useToast } from "@/components/ui/toast";
@@ -32,6 +35,8 @@ import {
   Textarea,
 } from "@/components/ui/primitives";
 import { ColumnDef, DataTable } from "@/components/ui/data-table";
+import { resizeImageToJpeg } from "@/lib/image-resize";
+import { productImageUrl } from "@/lib/product-image";
 
 interface ProductRow {
   id: string;
@@ -52,6 +57,7 @@ interface ProductRow {
   currentStock: number;
   location: string | null;
   expiryDate?: string | null;
+  imageUpdatedAt?: string | null;
   mainSupplierId: string | null;
   supplierName: string | null;
   allowFractional: boolean;
@@ -102,6 +108,10 @@ export default function ProdutosPage() {
   const [formDrawer, setFormDrawer] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
   const [submitting, setSubmitting] = useState(false);
+  const [currentImage, setCurrentImage] = useState<string | null>(null);
+  const [photo, setPhoto] = useState<{ blob: Blob | null; preview: string | null; removed: boolean }>({ blob: null, preview: null, removed: false });
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [viewPhoto, setViewPhoto] = useState<{ name: string; url: string } | null>(null);
 
   const [historyDrawer, setHistoryDrawer] = useState<{
     product: ProductRow;
@@ -165,12 +175,45 @@ export default function ProdutosPage() {
     return () => clearTimeout(t);
   }, [load, session?.company.id, session?.establishment.id]);
 
+  const resetPhoto = (image: string | null) => {
+    setPhoto((prev) => {
+      if (prev.preview) URL.revokeObjectURL(prev.preview);
+      return { blob: null, preview: null, removed: false };
+    });
+    setCurrentImage(image);
+  };
+
+  const pickPhoto = async (file: File | undefined) => {
+    if (!file) return;
+    setPhotoBusy(true);
+    try {
+      const blob = await resizeImageToJpeg(file);
+      setPhoto((prev) => {
+        if (prev.preview) URL.revokeObjectURL(prev.preview);
+        return { blob, preview: URL.createObjectURL(blob), removed: false };
+      });
+    } catch (err) {
+      toast({ type: "error", title: err instanceof Error ? err.message : "Não foi possível usar esta imagem." });
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
+  const removePhoto = () => {
+    setPhoto((prev) => {
+      if (prev.preview) URL.revokeObjectURL(prev.preview);
+      return { blob: null, preview: null, removed: true };
+    });
+  };
+
   const openNew = () => {
+    resetPhoto(null);
     setForm(EMPTY_FORM);
     setFormDrawer(true);
   };
 
   const openEdit = (p: ProductRow) => {
+    resetPhoto(productImageUrl(p.id, p.imageUpdatedAt));
     setForm({
       id: p.id,
       name: p.name,
@@ -230,9 +273,20 @@ export default function ProdutosPage() {
         toast({ type: "error", title: data.error || "Erro ao salvar produto" });
         return;
       }
+      const savedId: string | undefined = isEdit ? form.id : data?.item?.id;
+      let photoFailed = false;
+      if (savedId && photo.blob) {
+        const up = await fetch(`/api/products/${savedId}/image`, { method: "PUT", headers: { "Content-Type": "image/jpeg" }, body: photo.blob }).catch(() => null);
+        photoFailed = !up || !up.ok;
+      } else if (savedId && isEdit && photo.removed && currentImage) {
+        const del = await fetch(`/api/products/${savedId}/image`, { method: "DELETE" }).catch(() => null);
+        photoFailed = !del || !del.ok;
+      }
       toast({
-        type: "success",
-        title: isEdit ? "Produto atualizado!" : "Produto cadastrado!",
+        type: photoFailed ? "error" : "success",
+        title: photoFailed
+          ? "Produto salvo, mas a foto não foi enviada. Abra o produto e tente de novo."
+          : isEdit ? "Produto atualizado!" : "Produto cadastrado!",
       });
       setFormDrawer(false);
       load();
@@ -300,15 +354,28 @@ export default function ProdutosPage() {
       header: "Descrição",
       sortable: true,
       sortValue: (r) => r.name,
-      render: (r) => (
-        <div>
-          <p className="font-medium text-slate-900">{r.name}</p>
-          <p className="text-[11px] text-slate-500">
-            {r.categoryName || "Sem categoria"}
-            {r.brand ? ` · ${r.brand}` : ""}
-          </p>
-        </div>
-      ),
+      render: (r) => {
+        const img = productImageUrl(r.id, r.imageUpdatedAt);
+        return (
+          <div className="flex items-center gap-2.5">
+            {img ? (
+              <button type="button" aria-label={`Ver foto de ${r.name}`} onClick={() => setViewPhoto({ name: r.name, url: img })} className="h-9 w-9 shrink-0 overflow-hidden rounded border border-slate-200 bg-white">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={img} alt="" loading="lazy" className="h-full w-full object-cover" />
+              </button>
+            ) : (
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded border border-dashed border-slate-200 text-slate-300" aria-hidden="true"><ImageIcon className="h-4 w-4" /></span>
+            )}
+            <div className="min-w-0">
+              <p className="font-medium text-slate-900">{r.name}</p>
+              <p className="text-[11px] text-slate-500">
+                {r.categoryName || "Sem categoria"}
+                {r.brand ? ` · ${r.brand}` : ""}
+              </p>
+            </div>
+          </div>
+        );
+      },
     },
     ...(canViewCost
       ? [
@@ -537,6 +604,13 @@ export default function ProdutosPage() {
         }
       />
 
+      <Modal open={Boolean(viewPhoto)} onClose={() => setViewPhoto(null)} title={viewPhoto?.name ?? ""} size="md">
+        {viewPhoto && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={viewPhoto.url} alt={viewPhoto.name} className="mx-auto max-h-[70vh] w-auto rounded-lg" />
+        )}
+      </Modal>
+
       {/* Drawer: Create/Edit Product */}
       <Drawer
         open={formDrawer}
@@ -555,6 +629,34 @@ export default function ProdutosPage() {
         }
       >
         <form id="product-form" onSubmit={handleSave} className="space-y-4">
+          <div className="flex items-center gap-4 rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+            <div className="grid h-24 w-24 shrink-0 place-items-center overflow-hidden rounded-lg border border-slate-200 bg-white text-slate-300">
+              {(photo.preview || (currentImage && !photo.removed)) ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={photo.preview ?? currentImage ?? ""} alt="Foto do produto" className="h-full w-full object-cover" />
+              ) : (
+                <ImageIcon className="h-8 w-8" aria-hidden="true" />
+              )}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-semibold text-slate-700">Foto do produto</p>
+              <p className="mt-0.5 text-[11px] text-slate-500">Opcional. No celular, abre a câmera ou a galeria. A imagem é reduzida automaticamente.</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <label className={`erp-button erp-button--outline erp-button--sm cursor-pointer ${photoBusy ? "pointer-events-none opacity-60" : ""}`}>
+                  <Camera className="h-3.5 w-3.5" />
+                  {photo.preview || (currentImage && !photo.removed) ? "Trocar foto" : "Adicionar foto"}
+                  <input type="file" accept="image/*" className="sr-only" disabled={photoBusy} onChange={(e) => { void pickPhoto(e.target.files?.[0]); e.target.value = ""; }} />
+                </label>
+                {(photo.preview || (currentImage && !photo.removed)) && (
+                  <Button type="button" variant="ghost" size="sm" onClick={removePhoto}>
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Remover
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+
           <Field label="Descrição completa" required>
             <Input
               required
